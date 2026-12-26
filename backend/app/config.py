@@ -80,8 +80,8 @@ class Settings(BaseSettings):
     pinecone_namespace: str = Field(default="", description="Optional Pinecone namespace")
 
     embedding_model: str = Field(
-        default="sentence-transformers/all-MiniLM-L6-v2",
-        description="SentenceTransformers embedding model name",
+        default="models/gemini-embedding-001",
+        description="Google Gemini embedding model name (output_dimensionality=384)",
     )
     reranker_model: str = Field(
         default="cross-encoder/ms-marco-MiniLM-L-6-v2",

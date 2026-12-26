@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -84,6 +86,41 @@ def _ensure_pinecone_index(pc: Pinecone, settings: Settings) -> Any:
     return pc.Index(index_name)
 
 
+_RETRY_DELAY_RE = re.compile(r"retry(?: in| after)?\s*(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
+
+
+def _upsert_documents_with_retry(
+    vector_store: PineconeVectorStore,
+    docs: list[Any],
+    chunk_ids: list[str],
+    batch_size: int = 25,
+    max_retries: int = 5,
+) -> None:
+    """Upsert documents in small batches, retrying transparently on Gemini 429 rate limits."""
+    for i in range(0, len(docs), batch_size):
+        batch_docs = docs[i : i + batch_size]
+        batch_ids = chunk_ids[i : i + batch_size]
+        for attempt in range(max_retries + 1):
+            try:
+                vector_store.add_documents(documents=batch_docs, ids=batch_ids)
+                break
+            except Exception as exc:
+                text = str(exc)
+                is_rate_limit = "429" in text or "RESOURCE_EXHAUSTED" in text
+                if attempt >= max_retries or not is_rate_limit:
+                    raise
+                m = _RETRY_DELAY_RE.search(text)
+                wait_s = float(m.group(1)) + 3.0 if m else 35.0
+                logger.warning(
+                    "Embedding rate limit hit (attempt %d/%d). Sleeping %.1fs before retry...",
+                    attempt + 1,
+                    max_retries,
+                    wait_s,
+                )
+                time.sleep(wait_s)
+        # Keep free-tier Gemini embedding requests spaced cleanly under 100 chunks/min.
+        if i + batch_size < len(docs):
+            time.sleep(16.0)
 def _delete_stale_ids(vector_store: PineconeVectorStore, source_file: str, stale_ids: list[str]) -> None:
     if not stale_ids:
         return
@@ -198,7 +235,7 @@ def run_ingestion(
                 stale_ids = sorted(old_ids - set(chunk_ids))
                 _delete_stale_ids(vector_store, source_file, stale_ids)
 
-            vector_store.add_documents(documents=docs, ids=chunk_ids)
+            _upsert_documents_with_retry(vector_store, docs, chunk_ids)
             upserted_count = len(docs)
             total_upserted += upserted_count
             logger.info(
@@ -207,6 +244,8 @@ def run_ingestion(
                 source_file,
                 settings.pinecone_index_name,
             )
+            # Space out documents to stay comfortably within free-tier embedding quotas.
+            time.sleep(16.0)
 
         summary_docs[source_file] = {
             "source_file": source_file,

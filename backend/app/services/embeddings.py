@@ -1,72 +1,80 @@
-"""Singleton embedding service backed by langchain_huggingface.HuggingFaceEmbeddings."""
+"""Singleton embedding service backed by Google Gemini Embeddings (gemini-embedding-001)."""
 
 from __future__ import annotations
 
 import logging
 import threading
-from typing import TYPE_CHECKING
+
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 from app.config import EXPECTED_EMBEDDING_DIMENSION, Settings
-
-if TYPE_CHECKING:
-    from langchain_huggingface import HuggingFaceEmbeddings
 
 logger = logging.getLogger(__name__)
 
 
 class EmbeddingService:
-    """Loads HuggingFaceEmbeddings once and reuses it across ingestion and retrieval."""
+    """Loads GoogleGenerativeAIEmbeddings once and reuses it across ingestion and retrieval."""
 
-    def __init__(self, model_name: str, expected_dim: int = EXPECTED_EMBEDDING_DIMENSION) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        google_api_key: str,
+        expected_dim: int = EXPECTED_EMBEDDING_DIMENSION,
+    ) -> None:
         self.model_name = model_name
+        self.google_api_key = google_api_key
         self.expected_dim = expected_dim
-        self._embeddings: HuggingFaceEmbeddings | None = None
+        self._embeddings: GoogleGenerativeAIEmbeddings | None = None
         self._lock = threading.Lock()
 
     @property
     def is_loaded(self) -> bool:
         return self._embeddings is not None
 
-    def load(self) -> HuggingFaceEmbeddings:
-        """Lazily initialize HuggingFaceEmbeddings and validate the vector dimension."""
+    def load(self) -> GoogleGenerativeAIEmbeddings:
+        """Lazily initialize GoogleGenerativeAIEmbeddings with the configured output dimension."""
         if self._embeddings is None:
             with self._lock:
                 if self._embeddings is None:
-                    # Lazy import keeps FastAPI startup fast and avoids loading PyTorch until needed.
-                    from langchain_huggingface import HuggingFaceEmbeddings
-
-                    logger.info("Loading HuggingFaceEmbeddings model: %s", self.model_name)
-                    embeddings = HuggingFaceEmbeddings(
-                        model_name=self.model_name,
-                        encode_kwargs={"normalize_embeddings": True},
-                    )
-                    # Verify embedding dimension once at load time.
-                    sample_vec = embeddings.embed_query("dimension check")
-                    if len(sample_vec) != self.expected_dim:
-                        raise ValueError(
-                            f"Embedding model '{self.model_name}' produced dimension {len(sample_vec)}, "
-                            f"expected {self.expected_dim}."
+                    if not self.google_api_key.strip():
+                        raise EnvironmentError(
+                            "Missing GOOGLE_API_KEY required for Gemini embeddings."
                         )
-                    self._embeddings = embeddings
                     logger.info(
-                        "Loaded HuggingFaceEmbeddings '%s' (dimension=%d)",
+                        "Initializing Gemini embeddings: model=%s (output_dimensionality=%d)",
                         self.model_name,
-                        len(sample_vec),
+                        self.expected_dim,
+                    )
+                    self._embeddings = GoogleGenerativeAIEmbeddings(
+                        model=self.model_name,
+                        google_api_key=self.google_api_key,
+                        output_dimensionality=self.expected_dim,
                     )
         return self._embeddings
 
     def embed_query(self, text: str) -> list[float]:
-        return self.load().embed_query(text)
+        vec = self.load().embed_query(text)
+        if len(vec) != self.expected_dim:
+            raise ValueError(
+                f"Expected query embedding dimension {self.expected_dim}, got {len(vec)}"
+            )
+        return vec
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        return self.load().embed_documents(texts)
+        vecs = self.load().embed_documents(texts)
+        if vecs and len(vecs[0]) != self.expected_dim:
+            raise ValueError(
+                f"Expected document embedding dimension {self.expected_dim}, got {len(vecs[0])}"
+            )
+        return vecs
 
 
 def create_embedding_service(settings: Settings) -> EmbeddingService:
     """Create an EmbeddingService configured from application settings."""
     return EmbeddingService(
         model_name=settings.embedding_model,
+        google_api_key=settings.google_api_key,
         expected_dim=EXPECTED_EMBEDDING_DIMENSION,
     )

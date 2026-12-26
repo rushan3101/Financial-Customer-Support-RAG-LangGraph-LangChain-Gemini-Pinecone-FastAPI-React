@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
 from langchain_core.messages import HumanMessage
 
 from app.schemas.chat_schema import ChatRequest, ChatResponse
-from app.services.ingestion import load_manifest
 from app.services.thread_manager import ThreadManager
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["chat"])
+
+
+def _read_manifest_readonly(manifest_path: Path) -> dict[str, Any]:
+    """Read local ingestion manifest JSON without importing ingestion/PDF libraries."""
+    if not manifest_path.exists():
+        return {"last_ingestion": None, "summary": {}, "documents": {}}
+    try:
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {"last_ingestion": None, "summary": {}, "documents": {}}
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -76,7 +87,7 @@ def chat(payload: ChatRequest, request: Request) -> ChatResponse:
 def ingestion_status(request: Request) -> dict[str, Any]:
     """Return read-only metadata from the latest local ingestion manifest (never triggers ingestion)."""
     settings = request.app.state.settings
-    manifest = load_manifest(settings.manifest_path)
+    manifest = _read_manifest_readonly(settings.manifest_path)
     docs_summary = {
         fname: {
             "document_title": info.get("document_title"),

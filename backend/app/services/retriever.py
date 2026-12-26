@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.documents import Document
 from langchain_pinecone import PineconeVectorStore
-from sentence_transformers import CrossEncoder
 
 from app.config import ALLOWED_METADATA_FILTER_VALUES, Settings
 from app.schemas.retrieval_schema import RetrievedChunk
 from app.services.embeddings import EmbeddingService
+
+if TYPE_CHECKING:
+    from sentence_transformers import CrossEncoder
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +106,9 @@ class RerankerService:
         if self._model is None:
             with self._lock:
                 if self._model is None:
+                    # Lazy import keeps FastAPI startup lightweight until the first rerank call.
+                    from sentence_transformers import CrossEncoder
+
                     logger.info("Loading CrossEncoder reranker: %s", self.model_name)
                     self._model = CrossEncoder(self.model_name)
                     logger.info("Loaded CrossEncoder reranker: %s", self.model_name)

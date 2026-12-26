@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import threading
-
-from langchain_huggingface import HuggingFaceEmbeddings
+from typing import TYPE_CHECKING
 
 from app.config import EXPECTED_EMBEDDING_DIMENSION, Settings
+
+if TYPE_CHECKING:
+    from langchain_huggingface import HuggingFaceEmbeddings
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,9 @@ class EmbeddingService:
         if self._embeddings is None:
             with self._lock:
                 if self._embeddings is None:
+                    # Lazy import keeps FastAPI startup fast and avoids loading PyTorch until needed.
+                    from langchain_huggingface import HuggingFaceEmbeddings
+
                     logger.info("Loading HuggingFaceEmbeddings model: %s", self.model_name)
                     embeddings = HuggingFaceEmbeddings(
                         model_name=self.model_name,

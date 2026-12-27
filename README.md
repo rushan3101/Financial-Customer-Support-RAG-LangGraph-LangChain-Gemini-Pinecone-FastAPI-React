@@ -26,6 +26,8 @@ A document-grounded conversational customer-support application built using Retr
     - [Frontend Features](#frontend-features)
   - [5. Technology Stack](#5-technology-stack)
   - [6. System Architecture](#6-system-architecture)
+    - [Offline Document Ingestion (`scripts/ingest_documents.py`)](#offline-document-ingestion-scriptsingest_documentspy)
+    - [Online Customer Support (FastAPI + React)](#online-customer-support-fastapi--react)
   - [7. RAG Pipeline Explanation](#7-rag-pipeline-explanation)
   - [8. Dataset Description](#8-dataset-description)
   - [9. Document Preprocessing](#9-document-preprocessing)
@@ -166,8 +168,8 @@ flowchart TD
     VS --> CHK{Metadata filter?}
 
     CHK -->|Yes| META["Metadata Retrieval<br/>(category / content_type)"]
-    META --> VS
-    META --> RERANK["Deduplicate & Rerank<br/>(bge-reranker-v2-m3)"]
+    META --> VS2[(Pinecone Vector Store)]
+    VS2 --> RERANK["Deduplicate & Rerank<br/>(bge-reranker-v2-m3)"]
     RERANK --> GEM[Gemini 3.5 Flash Lite]
 
     CHK -->|No| GEM

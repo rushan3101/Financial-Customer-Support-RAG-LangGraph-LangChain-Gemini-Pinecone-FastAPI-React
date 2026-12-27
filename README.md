@@ -171,10 +171,9 @@ flowchart TD
     META --> VS2[(Pinecone Vector Store)]
     VS2 --> DEDUP["Deduplicate"]
     DEDUP --> RERANK["Rerank<br/>(bge-reranker-v2-m3)"]
-    RERANK --> GEM[Gemini 3.5 Flash Lite]
 
     CHK -->|No| RERANK
-    RERANK --> GEM
+    RERANK --> GEM[Gemini 3.5 Flash Lite]
     GEM --> VAL[Source Validation]
     VAL --> OUT2([Answer + Citations])
 ```

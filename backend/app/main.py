@@ -6,6 +6,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.config import Settings, get_settings
@@ -98,9 +99,21 @@ def create_app(
 
     app = FastAPI(
         title="FinBase Customer Support RAG API",
-        description="Document-grounded customer support chatbot backend powered by FastAPI, LangGraph, Gemini, Pinecone, and CrossEncoder reranking.",
+        description="Document-grounded customer support chatbot backend powered by FastAPI, LangGraph, Gemini, Pinecone, and Pinecone Reranker.",
         version="1.0.0",
         lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ],
+        allow_origin_regex=r"https://.*\.onrender\.com",
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization"],
     )
 
     app.include_router(threads_router)

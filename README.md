@@ -156,20 +156,23 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    G[React Floating Assistant] --> H[FastAPI API]
-    H --> I[LangGraph Workflow]
-    I --> J[query_understanding]
+    Q([User Query]) --> QU[query_understanding]
 
-    J -->|No retrieval| DR[direct_response]
-    DR --> G
+    QU -->|No retrieval| DR[direct_response]
+    DR --> OUT([Answer])
 
-    J -->|Retrieval needed| SEM[Semantic Retrieval]
-    F[(Pinecone Vector Store)] --> SEM
-    SEM --> META["Optional Metadata Filter<br/>(category / content_type)"]
-    META --> RERANK["Pinecone Reranker<br/>(bge-reranker-v2-m3)"]
-    RERANK --> GEN["Gemini 3.5 Flash Lite<br/>(Answer Generation)"]
-    GEN --> VAL[Source Validation]
-    VAL --> G
+    QU -->|Retrieval needed| SEM[Semantic Retrieval]
+    SEM --> VS[(Pinecone Vector Store)]
+    VS --> CHK{Metadata filter?}
+
+    CHK -->|Yes| META["Metadata Retrieval<br/>(category / content_type)"]
+    META --> VS
+    META --> RERANK["Deduplicate & Rerank<br/>(bge-reranker-v2-m3)"]
+    RERANK --> GEM[Gemini 3.5 Flash Lite]
+
+    CHK -->|No| GEM
+    GEM --> VAL[Source Validation]
+    VAL --> OUT2([Answer + Citations])
 ```
 
 ---

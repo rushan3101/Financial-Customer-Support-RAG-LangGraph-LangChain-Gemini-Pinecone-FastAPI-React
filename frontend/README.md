@@ -2,6 +2,9 @@
 
 Modern React + TypeScript + Tailwind CSS landing page for **FinBase** featuring a floating AI customer-support assistant connected to the FastAPI RAG backend.
 
+**Live Frontend:** https://finbase-customer-support-frontend-rk3h.onrender.com  
+**Connected Backend:** https://financial-customer-support-rag-langgraph.onrender.com
+
 > See also: [Root README](../README.md) · [Backend README](../backend/README.md)
 
 ---
@@ -169,7 +172,7 @@ Defined in `frontend/.env.example`:
 
 | Variable | Description | Required |
 |---|---|---|
-| `VITE_API_BASE_URL` | Backend base URL (leave unset in local dev to use Vite's proxy to `http://localhost:8000`) | Production only |
+| `VITE_API_BASE_URL` | Backend base URL (set on Render to `https://financial-customer-support-rag-langgraph.onrender.com`; leave unset in local dev to use Vite's proxy to `http://localhost:8000`) | Production only |
 
 ## 22. Installation
 

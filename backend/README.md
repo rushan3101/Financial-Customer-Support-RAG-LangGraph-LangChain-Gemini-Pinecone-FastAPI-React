@@ -1,6 +1,9 @@
 # FinBase Backend – Customer Support RAG API
 
-FastAPI backend powering the FinBase Customer Support Assistant using a state-driven LangGraph workflow, Gemini 3.5 Flash Lite, `sentence-transformers/all-MiniLM-L6-v2` embeddings, Pinecone serverless vector search, and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking.
+FastAPI backend powering the FinBase Customer Support Assistant using a state-driven LangGraph workflow, Gemini 3.5 Flash Lite, `models/gemini-embedding-001` embeddings (384 dims), Pinecone serverless vector search, and Pinecone's hosted `bge-reranker-v2-m3` reranker.
+
+**Live Backend:** https://financial-customer-support-rag-langgraph.onrender.com  
+**OpenAPI Docs:** https://financial-customer-support-rag-langgraph.onrender.com/docs
 
 > See also: [Root README](../README.md) · [Frontend README](../frontend/README.md)
 
@@ -44,7 +47,8 @@ backend/
 ├── data/                        # sample_1.pdf .. sample_6.pdf
 ├── vector_store/                # Local ingestion manifest (NOT the vector DB)
 ├── data_inspection_report.md
-├── requirements.txt
+├── requirements.txt             # Full local dev + PDF ingestion dependencies
+├── requirements-render.txt      # Lightweight Render runtime deps (84 MiB, no PyTorch/PDF libs)
 └── .env.example
 ```
 
@@ -64,7 +68,7 @@ flowchart TD
     SEM --> ROUTE2{"use_metadata and<br/>metadata_filter?"}
 
     ROUTE2 -->|Yes| META["retrieve_documents_metadata<br/>(Filtered Search + Deduplicate)"]
-    ROUTE2 -->|No| RERANK["rerank_documents<br/>(CrossEncoder, top_k=8)"]
+    ROUTE2 -->|No| RERANK["rerank_documents<br/>(Pinecone bge-reranker-v2-m3, top_k=8)"]
     META --> RERANK
 
     RERANK --> GENERATE[generate_answer]
@@ -110,7 +114,7 @@ The `query_understanding` node calls `GeminiLLMService.understand_query(original
 
 ## 7. Semantic Retrieval
 
-Queries `finbase-knowledge-base` using `HuggingFaceEmbeddings` (`all-MiniLM-L6-v2`, 384-d normalized vectors) with `SEMANTIC_TOP_K=10`.
+Queries `finbase-knowledge-base` using `GoogleGenerativeAIEmbeddings` (`models/gemini-embedding-001`, 384 dims) with `SEMANTIC_TOP_K=10`.
 
 ## 8. Metadata-Based Retrieval
 
@@ -124,9 +128,9 @@ Disallowed fields (including `source_file` and `document_code`) and invalid valu
 
 `deduplicate_chunks(semantic_chunks, metadata_chunks)` merges strictly by deterministic `chunk_id`. When a chunk appears in both branches, the higher vector score is kept and `retrieval_source` is marked `"both"`.
 
-## 10. Cross-Encoder Reranking
+## 10. Reranking
 
-`RerankerService` lazily loads `cross-encoder/ms-marco-MiniLM-L-6-v2` once, scores `(rewritten_query, chunk.text)` pairs, sorts descending by raw relevance score (not treated as probabilities), and returns the top `FINAL_TOP_K=8` chunks.
+`RerankerService` uses Pinecone's hosted Inference Reranker (`pc.inference.rerank` with `bge-reranker-v2-m3`), eliminating local PyTorch memory overhead while returning the top `FINAL_TOP_K=8` chunks.
 
 ## 11. Answer Generation
 
@@ -145,7 +149,7 @@ Disallowed fields (including `source_file` and `document_code`) and invalid valu
 
 ## 14. Document Ingestion Pipeline
 
-Executed separately via `python scripts/ingest_documents.py` (`--dry-run` and `--force` flags supported). Tracks file SHA-256 hashes, config, and chunk IDs in `vector_store/ingestion_manifest.json`. Automatically detects and re-ingests if the Pinecone index is empty (`total_vector_count == 0`).
+Executed separately via `python scripts/ingest_documents.py` (`--dry-run` and `--force` flags supported). Tracks file SHA-256 hashes, config, and chunk IDs in `vector_store/ingestion_manifest.json`. Uses rate-limited batching (`25` chunks/batch, `16s` spacing, automatic `429` retry/backoff) for Gemini's free-tier embedding quota (`100` embeds/min) and automatically re-ingests if the Pinecone index is empty (`total_vector_count == 0`).
 
 ## 15. PDF Extraction and Preprocessing
 
@@ -166,7 +170,7 @@ Uses `RecursiveCharacterTextSplitter` (`CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`) t
 
 ## 17. Embedding Generation
 
-`EmbeddingService` (`embeddings.py`) wraps `langchain_huggingface.HuggingFaceEmbeddings` (`sentence-transformers/all-MiniLM-L6-v2`, `normalize_embeddings=True`) as a thread-safe singleton and verifies vector dimension equals `384`.
+`EmbeddingService` (`embeddings.py`) wraps `langchain_google_genai.GoogleGenerativeAIEmbeddings` (`models/gemini-embedding-001`, `output_dimensionality=384`) as a thread-safe singleton and verifies vector dimension equals `384`.
 
 ## 18. Pinecone Configuration
 
@@ -231,7 +235,7 @@ python -m app.evaluation.evaluate --include-generation --requests-per-minute 10 
 python -m app.evaluation.evaluate --include-generation --resume --output evaluation_results.json
 ```
 
-Latest measured results (`backend/evaluation_results.json`, 35 questions):
+Latest measured results (`backend/evaluation_results.json`, 35 questions, *measured prior to switching to hosted `gemini-embedding-001` + `bge-reranker-v2-m3`*):
 - **Retrieval (`semantic_metadata_reranked`):** `Recall@10=0.9714`, `Hit Rate@8=0.9714`, `Precision@8=0.1893`, `MRR=0.6381`.
 - **Final LLM Citations (validated sources):** `Recall=0.8857`, `Hit Rate=0.8857`, `Precision=0.5500`, `MRR=0.6952`.
 
@@ -243,7 +247,7 @@ pytest -v
 ## 25. Error Handling and Limitations
 
 - Clear HTTP status codes (`404`, `422`, `502`, `503`) with safe error messages (no stack traces or secrets leaked).
+- `CORSMiddleware` is enabled in `app/main.py` for `http://localhost:5173`, `http://127.0.0.1:5173`, and `https://*.onrender.com`.
 - `InMemorySaver` does not persist across restarts or scale across multiple workers.
 - No SSE/token streaming on `POST /api/chat`.
-- No `CORSMiddleware` configured yet (required for separate-origin production frontends).
-- PyTorch CPU footprint for both embedding and reranking models (≥1 GB RAM recommended on Render).
+- **Render deployment:** Build command `pip install -r requirements-render.txt`, start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1` (**84 MiB** build, runs comfortably on the 512 MiB free tier with zero local PyTorch).

@@ -52,15 +52,43 @@ def _make_chunk(
     )
 
 
-class _FakeCrossEncoder:
-    def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
-        return [2.5 if "cooling" in doc.lower() else 0.2 for _, doc in pairs]
+class _FakeRerankItem:
+    def __init__(self, index: int, score: float) -> None:
+        self.index = index
+        self.score = score
+
+
+class _FakeRerankResponse:
+    def __init__(self, data: list[_FakeRerankItem]) -> None:
+        self.data = data
+
+
+class _FakeInference:
+    def rerank(
+        self,
+        *,
+        model: str,
+        query: str,
+        documents: list[dict[str, str]],
+        top_n: int,
+        return_documents: bool = False,
+    ) -> _FakeRerankResponse:
+        scored = [
+            _FakeRerankItem(i, 0.98 if "cooling" in d["text"].lower() else 0.12)
+            for i, d in enumerate(documents)
+        ]
+        scored.sort(key=lambda item: item.score, reverse=True)
+        return _FakeRerankResponse(scored[:top_n])
+
+
+class _FakePineconeClient:
+    def __init__(self) -> None:
+        self.inference = _FakeInference()
 
 
 class _FakeReranker(RerankerService):
     def __init__(self) -> None:
-        super().__init__("fake-reranker")
-        self._model = _FakeCrossEncoder()
+        super().__init__("fake-reranker", pinecone_client=_FakePineconeClient())
 
 
 class _FakeRetriever:

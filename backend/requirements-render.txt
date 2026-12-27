@@ -1,9 +1,6 @@
-# Production runtime dependencies for Render (CPU-only, no PDF ingestion/test libraries).
-# Shrinks build artifact from ~3.5 GiB (CUDA PyTorch + PyMuPDF + ONNX) to a fraction of that size.
-# Run offline PDF ingestion locally using requirements.txt instead.
-
---extra-index-url https://download.pytorch.org/whl/cpu
-torch
+# Lightweight production runtime dependencies for Render (512 MiB free tier).
+# Embeddings use Gemini (gemini-embedding-001); reranking uses Pinecone (bge-reranker-v2-m3).
+# Zero PyTorch, sentence-transformers, or PDF ingestion libraries required at runtime.
 
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
@@ -18,4 +15,3 @@ langchain-pinecone>=0.2.0
 google-genai>=1.0.0
 
 pinecone>=6.0.0,<9.0.0
-sentence-transformers>=3.3.0

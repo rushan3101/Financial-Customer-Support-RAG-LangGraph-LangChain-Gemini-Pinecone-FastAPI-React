@@ -84,8 +84,8 @@ class Settings(BaseSettings):
         description="Google Gemini embedding model name (output_dimensionality=384)",
     )
     reranker_model: str = Field(
-        default="cross-encoder/ms-marco-MiniLM-L-6-v2",
-        description="CrossEncoder reranker model name",
+        default="bge-reranker-v2-m3",
+        description="Pinecone hosted reranker model name",
     )
 
     semantic_top_k: int = Field(default=10, ge=1, le=50)

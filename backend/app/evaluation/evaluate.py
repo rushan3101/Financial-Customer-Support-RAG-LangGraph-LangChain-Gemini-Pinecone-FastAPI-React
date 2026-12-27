@@ -371,7 +371,10 @@ def run_evaluation(
         )
 
     emb_service = create_embedding_service(settings)
-    reranker_service = RerankerService(settings.reranker_model)
+    reranker_service = RerankerService(
+        model_name=settings.reranker_model,
+        pinecone_api_key=settings.pinecone_api_key,
+    )
     retriever = PineconeRetrieverService(
         settings=settings,
         embedding_service=emb_service,

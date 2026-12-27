@@ -1,20 +1,18 @@
-"""PineconeVectorStore retrieval (semantic + metadata-filtered), deduplication, and CrossEncoder reranking."""
+"""PineconeVectorStore retrieval (semantic + metadata-filtered), deduplication, and Pinecone Reranker."""
 
 from __future__ import annotations
 
 import logging
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from langchain_core.documents import Document
 from langchain_pinecone import PineconeVectorStore
+from pinecone import Pinecone
 
 from app.config import ALLOWED_METADATA_FILTER_VALUES, Settings
 from app.schemas.retrieval_schema import RetrievedChunk
 from app.services.embeddings import EmbeddingService
-
-if TYPE_CHECKING:
-    from sentence_transformers import CrossEncoder
 
 logger = logging.getLogger(__name__)
 
@@ -91,28 +89,34 @@ def _doc_to_retrieved_chunk(
 
 
 class RerankerService:
-    """Loads the CrossEncoder reranker once and reuses it across requests."""
+    """Reranks candidate chunks via Pinecone's hosted Inference Reranker (zero local PyTorch RAM)."""
 
-    def __init__(self, model_name: str) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        pinecone_api_key: str = "",
+        pinecone_client: Any | None = None,
+    ) -> None:
         self.model_name = model_name
-        self._model: CrossEncoder | None = None
+        self.pinecone_api_key = pinecone_api_key
+        self._client: Any | None = pinecone_client
         self._lock = threading.Lock()
 
     @property
     def is_loaded(self) -> bool:
-        return self._model is not None
+        return self._client is not None
 
-    def load(self) -> CrossEncoder:
-        if self._model is None:
+    def load(self) -> Any:
+        if self._client is None:
             with self._lock:
-                if self._model is None:
-                    # Lazy import keeps FastAPI startup lightweight until the first rerank call.
-                    from sentence_transformers import CrossEncoder
-
-                    logger.info("Loading CrossEncoder reranker: %s", self.model_name)
-                    self._model = CrossEncoder(self.model_name)
-                    logger.info("Loaded CrossEncoder reranker: %s", self.model_name)
-        return self._model
+                if self._client is None:
+                    if not self.pinecone_api_key.strip():
+                        raise EnvironmentError(
+                            "Missing PINECONE_API_KEY required for Pinecone Reranker."
+                        )
+                    logger.info("Initializing Pinecone Reranker client (model=%s)", self.model_name)
+                    self._client = Pinecone(api_key=self.pinecone_api_key)
+        return self._client
 
     def rerank(
         self,
@@ -120,24 +124,27 @@ class RerankerService:
         candidates: list[RetrievedChunk],
         top_k: int,
     ) -> list[RetrievedChunk]:
-        """Score query-document pairs, sort descending by raw CrossEncoder score, and return top_k."""
+        """Score query-document pairs with Pinecone Inference Reranker and return top_k."""
         if not candidates:
             return []
-        model = self.load()
-        pairs = [(query, c.text) for c in candidates]
-        raw_scores = model.predict(pairs)
-
-        scored: list[RetrievedChunk] = []
-        for candidate, score in zip(candidates, raw_scores):
-            item = candidate.model_copy(deep=True)
-            item.rerank_score = float(score)
-            scored.append(item)
-
-        scored.sort(
-            key=lambda c: c.rerank_score if c.rerank_score is not None else float("-inf"),
-            reverse=True,
+        pc = self.load()
+        documents = [{"id": c.chunk_id, "text": c.text} for c in candidates]
+        response = pc.inference.rerank(
+            model=self.model_name,
+            query=query,
+            documents=documents,
+            top_n=min(top_k, len(candidates)),
+            return_documents=False,
         )
-        return scored[:top_k]
+        items = getattr(response, "data", None) or []
+        reranked: list[RetrievedChunk] = []
+        for item in items:
+            idx = int(item.index)
+            if 0 <= idx < len(candidates):
+                copy_chunk = candidates[idx].model_copy(deep=True)
+                copy_chunk.rerank_score = float(item.score)
+                reranked.append(copy_chunk)
+        return reranked
 
 
 class PineconeRetrieverService:

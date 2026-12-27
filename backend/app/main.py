@@ -47,7 +47,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         emb_service = create_embedding_service(cfg)
-        reranker_service = RerankerService(cfg.reranker_model)
+        reranker_service = RerankerService(
+            model_name=cfg.reranker_model,
+            pinecone_api_key=cfg.pinecone_api_key,
+        )
 
         if preload_models:
             logger.info("Preloading embedding and reranker models...")
